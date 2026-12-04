@@ -28,7 +28,7 @@ from pynini.lib import byte, pynutil, utf8
 from nemo_text_processing.text_normalization.en.utils import get_abs_path
 from nemo_text_processing.utils.logging import logger
 
-NEMO_CHAR = utf8.VALID_UTF8_CHAR
+NEMO_CHAR = utf8.VALID_UTF8_CHAR.copy()
 
 NEMO_DIGIT = byte.DIGIT
 NEMO_LOWER = pynini.union(*string.ascii_lowercase).optimize()

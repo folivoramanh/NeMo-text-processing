@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
+import hashlib
 import itertools
 import json
 import os
@@ -21,17 +23,15 @@ import sys
 from argparse import ArgumentParser
 from collections import OrderedDict
 from glob import glob
-from math import factorial
+from math import factorial, isfinite
+from pathlib import Path
 from time import perf_counter
 from typing import Dict, List, Optional, Union
 
 import pynini
 import regex
-import tqdm
-from joblib import Parallel, delayed
-from pynini.lib.rewrite import top_rewrite
-from sacremoses import MosesDetokenizer
-from tqdm import tqdm
+from pynini.lib.rewrite import Error as RewriteError
+from pynini.lib.rewrite import lattice_to_top_string, top_rewrite
 
 from nemo_text_processing.text_normalization.data_loader_utils import (
     load_file,
@@ -39,6 +39,8 @@ from nemo_text_processing.text_normalization.data_loader_utils import (
     pre_process,
     write_file,
 )
+from nemo_text_processing.text_normalization.lookahead import LookaheadTagger
+from nemo_text_processing.text_normalization.optimal_path import AmbiguousRewrite, guarded_best_path
 from nemo_text_processing.text_normalization.preprocessing_utils import additional_split
 from nemo_text_processing.text_normalization.token_parser import PRESERVE_ORDER_KEY, TokenParser
 from nemo_text_processing.utils.logging import logger
@@ -47,6 +49,26 @@ from nemo_text_processing.utils.logging import logger
 sys.setrecursionlimit(3000)
 
 SPACE_DUP = re.compile(' {2,}')
+
+
+def _create_moses_detokenizer(*args, **kwargs):
+    """Load the optional punctuation engine only when an instance is needed."""
+    from sacremoses import MosesDetokenizer as Detokenizer
+
+    return Detokenizer(*args, **kwargs)
+
+
+class _LazyMosesDetokenizer:
+    """Keep compiled-bundle startup independent of batch/NLP dependencies."""
+
+    def __init__(self, lang):
+        self.lang = lang
+        self._instance = None
+
+    def detokenize(self, *args, **kwargs):
+        if self._instance is None:
+            self._instance = _create_moses_detokenizer(lang=self.lang)
+        return self._instance.detokenize(*args, **kwargs)
 
 
 """
@@ -98,7 +120,10 @@ class Normalizer:
             Note: punct_post_process flag in normalize() supports all languages.
         max_number_of_permutations_per_split: a maximum number
             of permutations which can be generated from input sequence of tokens.
-        verbose: whether to print intermediate meta information
+        lookahead_dir: optional exported lookahead tagger directory, built for this language and input case.
+        defer_cardinal: defer top-level cardinal rendering using the language's original classifier.
+        runtime_dir: complete paired deferred runtime exported by export_runtime().
+        runtime_variant: select the optimized or baseline pair from the same compiled bundle.
     """
 
     def __init__(
@@ -112,112 +137,239 @@ class Normalizer:
         lm: bool = False,
         post_process: bool = True,
         max_number_of_permutations_per_split: int = 729,
+        lookahead_dir: str = None,
+        defer_cardinal: bool = False,
+        runtime_dir: str = None,
+        runtime_variant: str = 'optimized',
     ):
         assert input_case in ["lower_cased", "cased"]
+        if runtime_variant not in ('optimized', 'baseline'):
+            raise ValueError('runtime_variant must be optimized or baseline.')
+        if runtime_variant != 'optimized' and not runtime_dir:
+            raise ValueError('runtime_variant requires a compiled runtime_dir.')
+        if defer_cardinal and runtime_variant == 'baseline':
+            raise ValueError('The baseline runtime variant does not defer cardinal rendering.')
+        if (defer_cardinal or runtime_dir) and (lm or (not deterministic and lang != 'ru')):
+            raise ValueError('Deferred TN requires deterministic grammars, or single-best Russian without an LM.')
+        if defer_cardinal and lang == 'ru' and deterministic:
+            raise ValueError('Russian single-best TN requires deterministic=False.')
+        if runtime_dir and (lookahead_dir or whitelist):
+            raise ValueError(
+                'runtime_dir contains the paired grammars; do not combine it with lookahead_dir or whitelist.'
+            )
+        if defer_cardinal and lookahead_dir:
+            raise ValueError('Load a complete deferred bundle with runtime_dir, not a tagger-only lookahead_dir.')
+        if lookahead_dir and (not deterministic or lm or whitelist):
+            raise ValueError('Lookahead requires deterministic TN; bake any whitelist into the exported tagger.')
 
+        self.defer_cardinal = bool(defer_cardinal or runtime_dir) and runtime_variant == 'optimized'
+        self.deterministic = deterministic
+        self.runtime_variant = runtime_variant
+        self.cardinal_renderer = None
+        self._cardinal_tag_cache = OrderedDict()
+        self._cardinal_cache_identity = None
+        self.whitelist = whitelist
+        self._whitelist_sha256 = (
+            hashlib.sha256(Path(whitelist).read_bytes()).hexdigest() if self.defer_cardinal and whitelist else None
+        )
+        self._baseline_normalizer = None
+        self._runtime_bundle = None
+        self._max_numeric_digits = 12 if lang == 'en' else None
+        self.last_fallback_reason = None
+        if runtime_dir:
+            from nemo_text_processing.text_normalization.deferred_runtime import load_deferred_runtime
+
+            self._runtime_bundle = load_deferred_runtime(runtime_dir, language=lang, input_case=input_case)
+            bundle_deterministic = getattr(self._runtime_bundle, 'deterministic', True)
+            if deterministic != bundle_deterministic:
+                raise ValueError(
+                    f'This runtime requires deterministic={bundle_deterministic}; '
+                    'Russian bundles use the single-best nondeterministic grammar.'
+                )
+            if post_process and lang in {'en', 'hi', 'ja', 'vi', 'pt'} and self._runtime_bundle.post_processor is None:
+                raise ValueError(
+                    'This bundle has no post-processor; use post_process=False or export a matching bundle.'
+                )
+            self._max_numeric_digits = self._runtime_bundle.max_numeric_digits
         self.post_processor = None
 
-        if lang == "en":
-            from nemo_text_processing.text_normalization.en.verbalizers.post_processing import PostProcessingFst
-            from nemo_text_processing.text_normalization.en.verbalizers.verbalize_final import VerbalizeFinalFst
+        if not runtime_dir:
+            if lang == "en":
+                from nemo_text_processing.text_normalization.en.verbalizers.post_processing import PostProcessingFst
+                from nemo_text_processing.text_normalization.en.verbalizers.verbalize_final import VerbalizeFinalFst
 
-            if post_process:
-                self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
+                if post_process and not runtime_dir:
+                    self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
 
-            if deterministic:
-                from nemo_text_processing.text_normalization.en.taggers.tokenize_and_classify import ClassifyFst
-            else:
-                if lm:
-                    from nemo_text_processing.text_normalization.en.taggers.tokenize_and_classify_lm import ClassifyFst
+                if deterministic:
+                    from nemo_text_processing.text_normalization.en.taggers.tokenize_and_classify import ClassifyFst
                 else:
-                    from nemo_text_processing.text_normalization.en.taggers.tokenize_and_classify_with_audio import (
-                        ClassifyFst,
-                    )
-        elif lang == 'ru':
-            # Ru TN only support non-deterministic cases and produces multiple normalization options
-            # use normalize_with_audio.py
-            from nemo_text_processing.text_normalization.ru.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.ru.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'de':
-            from nemo_text_processing.text_normalization.de.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.de.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'es':
-            from nemo_text_processing.text_normalization.es.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.es.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'fr':
-            from nemo_text_processing.text_normalization.fr.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.fr.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'sv':
-            from nemo_text_processing.text_normalization.sv.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.sv.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'hu':
-            from nemo_text_processing.text_normalization.hu.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.hu.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'zh':
-            from nemo_text_processing.text_normalization.zh.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.zh.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'ar':
-            from nemo_text_processing.text_normalization.ar.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.ar.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'hi':
-            from nemo_text_processing.text_normalization.hi.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.hi.verbalizers.post_processing import PostProcessingFst
-            from nemo_text_processing.text_normalization.hi.verbalizers.verbalize_final import VerbalizeFinalFst
+                    if lm:
+                        from nemo_text_processing.text_normalization.en.taggers.tokenize_and_classify_lm import (
+                            ClassifyFst,
+                        )
+                    else:
+                        from nemo_text_processing.text_normalization.en.taggers.tokenize_and_classify_with_audio import (
+                            ClassifyFst,
+                        )
+            elif lang == 'ru':
+                # Ru TN only support non-deterministic cases and produces multiple normalization options
+                # use normalize_with_audio.py
+                from nemo_text_processing.text_normalization.ru.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.ru.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'de':
+                from nemo_text_processing.text_normalization.de.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.de.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'es':
+                from nemo_text_processing.text_normalization.es.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.es.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'fr':
+                from nemo_text_processing.text_normalization.fr.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.fr.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'sv':
+                from nemo_text_processing.text_normalization.sv.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.sv.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'hu':
+                from nemo_text_processing.text_normalization.hu.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.hu.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'zh':
+                from nemo_text_processing.text_normalization.zh.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.zh.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'ar':
+                from nemo_text_processing.text_normalization.ar.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.ar.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'hi':
+                from nemo_text_processing.text_normalization.hi.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.hi.verbalizers.post_processing import PostProcessingFst
+                from nemo_text_processing.text_normalization.hi.verbalizers.verbalize_final import VerbalizeFinalFst
 
-            if post_process:
-                self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
-        elif lang == 'it':
-            from nemo_text_processing.text_normalization.it.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.it.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'hy':
-            from nemo_text_processing.text_normalization.hy.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.hy.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'rw':
-            from nemo_text_processing.text_normalization.rw.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.rw.verbalizers.verbalize_final import VerbalizeFinalFst
-        elif lang == 'ja':
-            from nemo_text_processing.text_normalization.ja.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.ja.verbalizers.post_processing import PostProcessingFst
-            from nemo_text_processing.text_normalization.ja.verbalizers.verbalize_final import VerbalizeFinalFst
+                if post_process:
+                    self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
+            elif lang == 'it':
+                from nemo_text_processing.text_normalization.it.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.it.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'hy':
+                from nemo_text_processing.text_normalization.hy.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.hy.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'rw':
+                from nemo_text_processing.text_normalization.rw.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.rw.verbalizers.verbalize_final import VerbalizeFinalFst
+            elif lang == 'ja':
+                from nemo_text_processing.text_normalization.ja.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.ja.verbalizers.post_processing import PostProcessingFst
+                from nemo_text_processing.text_normalization.ja.verbalizers.verbalize_final import VerbalizeFinalFst
 
-            if post_process:
-                self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
-        elif lang == 'vi':
-            from nemo_text_processing.text_normalization.vi.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.vi.verbalizers.post_processing import PostProcessingFst
-            from nemo_text_processing.text_normalization.vi.verbalizers.verbalize_final import VerbalizeFinalFst
+                if post_process:
+                    self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
+            elif lang == 'vi':
+                from nemo_text_processing.text_normalization.vi.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.vi.verbalizers.post_processing import PostProcessingFst
+                from nemo_text_processing.text_normalization.vi.verbalizers.verbalize_final import VerbalizeFinalFst
 
-            if post_process:
-                self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
-        elif lang == 'pt':
-            from nemo_text_processing.text_normalization.pt.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.pt.verbalizers.post_processing import PostProcessingFst
-            from nemo_text_processing.text_normalization.pt.verbalizers.verbalize_final import VerbalizeFinalFst
+                if post_process:
+                    self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
+            elif lang == 'pt':
+                from nemo_text_processing.text_normalization.pt.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.pt.verbalizers.post_processing import PostProcessingFst
+                from nemo_text_processing.text_normalization.pt.verbalizers.verbalize_final import VerbalizeFinalFst
 
-            if post_process:
-                self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
-        elif lang == 'ko':
-            from nemo_text_processing.text_normalization.ko.taggers.tokenize_and_classify import ClassifyFst
-            from nemo_text_processing.text_normalization.ko.verbalizers.verbalize_final import VerbalizeFinalFst
-        else:
-            raise NotImplementedError(f"Language {lang} has not been supported yet.")
+                if post_process:
+                    self.post_processor = PostProcessingFst(cache_dir=cache_dir, overwrite_cache=overwrite_cache)
+            elif lang == 'ko':
+                from nemo_text_processing.text_normalization.ko.taggers.tokenize_and_classify import ClassifyFst
+                from nemo_text_processing.text_normalization.ko.verbalizers.verbalize_final import VerbalizeFinalFst
+            else:
+                raise NotImplementedError(f"Language {lang} has not been supported yet.")
 
         self.input_case = input_case
-        self.tagger = ClassifyFst(
-            input_case=self.input_case,
-            deterministic=deterministic,
-            cache_dir=cache_dir,
-            overwrite_cache=overwrite_cache,
-            whitelist=whitelist,
-        )
+        if runtime_dir:
+            self.tagger = (
+                self._runtime_bundle.baseline_tagger if runtime_variant == 'baseline' else self._runtime_bundle.tagger
+            )
+            self.verbalizer = (
+                self._runtime_bundle.baseline_verbalizer
+                if runtime_variant == 'baseline'
+                else self._runtime_bundle.verbalizer
+            )
+            if runtime_variant == 'optimized':
+                self.cardinal_renderer = getattr(self._runtime_bundle, 'cardinal_renderer', None)
+            self.post_processor = self._runtime_bundle.post_processor if post_process else None
+            baseline_tagger = self._runtime_bundle.baseline_tagger
+            baseline_verbalizer = self._runtime_bundle.baseline_verbalizer
+        elif self.defer_cardinal:
+            # Freeze the caller's ordinary pair first. Recompiling an unchanged
+            # verbalizer in a second cache can select different equal-cost
+            # paths, and rebuilding language grammars can have side effects.
+            # Only the transformed classifier needs its own cache namespace.
+            baseline_cache = cache_dir
+            if whitelist and cache_dir is not None and cache_dir != 'None':
+                baseline_cache = str(Path(cache_dir) / ('baseline_whitelist_' + self._whitelist_sha256))
+            baseline_tagger = ClassifyFst(
+                input_case=input_case,
+                deterministic=deterministic,
+                cache_dir=baseline_cache,
+                overwrite_cache=overwrite_cache,
+                whitelist=whitelist,
+            )
+            self.verbalizer = VerbalizeFinalFst(
+                deterministic=deterministic,
+                cache_dir=cache_dir,
+                overwrite_cache=overwrite_cache,
+            )
+            baseline_verbalizer = self.verbalizer
+            from nemo_text_processing.text_normalization.deferred_runtime import deferred_cache_directory
 
-        self.verbalizer = VerbalizeFinalFst(
-            deterministic=deterministic, cache_dir=cache_dir, overwrite_cache=overwrite_cache
-        )
+            raw_cache = deferred_cache_directory(cache_dir, language=lang)
+            self.tagger = ClassifyFst(
+                defer_cardinal=True,
+                input_case=input_case,
+                deterministic=deterministic,
+                cache_dir=raw_cache,
+                overwrite_cache=overwrite_cache,
+                whitelist=whitelist,
+            )
+            self.cardinal_renderer = self.tagger.cardinal_renderer
+        else:
+            self.tagger = (
+                LookaheadTagger(lookahead_dir, language=lang, input_case=input_case, mode='tn')
+                if lookahead_dir
+                else ClassifyFst(
+                    input_case=self.input_case,
+                    deterministic=deterministic,
+                    cache_dir=cache_dir,
+                    overwrite_cache=overwrite_cache,
+                    whitelist=whitelist,
+                )
+            )
+            if lookahead_dir and self.tagger.metadata.get('defer_cardinal'):
+                raise ValueError('Load a complete deferred bundle with runtime_dir, not a tagger-only lookahead_dir.')
+            self.verbalizer = VerbalizeFinalFst(
+                deterministic=deterministic, cache_dir=cache_dir, overwrite_cache=overwrite_cache
+            )
         self.max_number_of_permutations_per_split = max_number_of_permutations_per_split
         self.parser = TokenParser()
         self.lang = lang
-        self.moses_detokenizer = MosesDetokenizer(lang=lang)
+        detokenizer = _LazyMosesDetokenizer if runtime_dir else _create_moses_detokenizer
+        self.moses_detokenizer = detokenizer(lang=lang)
+        if self.defer_cardinal:
+            baseline = copy.copy(self)
+            baseline.tagger, baseline.verbalizer = baseline_tagger, baseline_verbalizer
+            baseline.defer_cardinal = False
+            baseline.cardinal_renderer = None
+            baseline._cardinal_tag_cache = OrderedDict()
+            baseline._baseline_normalizer = None
+            baseline._runtime_bundle = None
+            baseline.parser = TokenParser()
+            baseline.moses_detokenizer = detokenizer(lang=lang)
+            self._baseline_normalizer = baseline
+
+    def export_runtime(self, output_dir, *, lookahead=True):
+        """Atomically export the paired raw and fallback grammars for serving."""
+        if not self.defer_cardinal:
+            raise ValueError('export_runtime requires defer_cardinal=True or a loaded deferred runtime.')
+        from nemo_text_processing.text_normalization.deferred_runtime import export_deferred_runtime
+
+        return export_deferred_runtime(self, output_dir, lookahead=lookahead)
 
     def normalize_list(
         self,
@@ -244,6 +396,8 @@ class Normalizer:
 
         Returns converted list input strings
         """
+        from joblib import Parallel, delayed
+        from tqdm import tqdm
 
         def _process_batch(batch, verbose, punct_pre_process, punct_post_process, **kwargs):
             """
@@ -346,6 +500,98 @@ class Normalizer:
     def normalize(
         self, text: str, verbose: bool = False, punct_pre_process: bool = False, punct_post_process: bool = False
     ) -> str:
+        """Convert written text to spoken form with the requested punctuation processing.
+
+        Deferred mode retries the ordinary pipeline on ambiguous best readings
+        and respects the numeric window recorded in its language's runtime.
+        ``last_fallback_reason`` describes this call on the current instance.
+        """
+        baseline = getattr(self, '_baseline_normalizer', None)
+        if baseline is None:
+            return self._normalize(text, verbose, punct_pre_process, punct_post_process)
+        self.last_fallback_reason = None
+        limit = self._max_numeric_digits
+        spans = re.findall(r'[0-9][0-9,.]*', text) if limit is not None else ()
+        outside_scope = limit is not None and any(sum(char.isdigit() for char in span) > limit for span in spans)
+        if not outside_scope:
+            try:
+                return self._normalize(text, verbose, punct_pre_process, punct_post_process)
+            except AmbiguousRewrite:
+                self.last_fallback_reason = 'ambiguous_rewrite'
+        else:
+            self.last_fallback_reason = 'numeric_scope'
+        baseline.post_processor = self.post_processor
+        return baseline.normalize(text, verbose, punct_pre_process, punct_post_process)
+
+    @staticmethod
+    def _compose_graph(graph, escaped_text, compose_filter=None):
+        """Compose through an immutable bundle handle without copying its full graph."""
+        compose = getattr(graph, 'compose', None)
+        if callable(compose):
+            if compose_filter is not None:
+                return compose(escaped_text, compose_filter=compose_filter)
+            return compose(escaped_text)
+        if compose_filter is not None:
+            return pynini.compose(escaped_text, getattr(graph, 'fst', graph), compose_filter=compose_filter)
+        return escaped_text @ getattr(graph, 'fst', graph)
+
+    def _replay_cardinals(self, tokens, precision_delta=1e-6):
+        """Recover original cardinal tags before the ordinary verbalizer stage."""
+        renderer = getattr(self, 'cardinal_renderer', None)
+        if renderer is None:
+            return tokens
+        cacheable = getattr(self, '_runtime_bundle', None) is not None
+        if cacheable:
+            # A cached decoded tag must not cross a caller's string-token
+            # context. Ordinary Normalizer still honors that context; only
+            # the optional memoization is restricted to the byte grammar ABI.
+            try:
+                cacheable = pynini.accep('é').num_states() == 3
+            except Exception:
+                cacheable = False
+        if cacheable and self._cardinal_cache_identity is not renderer:
+            self._cardinal_tag_cache.clear()
+            self._cardinal_cache_identity = renderer
+        for token in tokens:
+            outer = token.get('tokens')
+            if not isinstance(outer, dict):
+                continue
+            cardinal = outer.get('cardinal')
+            if not isinstance(cardinal, dict) or set(cardinal) != {'raw_value'}:
+                continue
+            spelling = cardinal['raw_value']
+            if not isinstance(spelling, str):
+                raise AmbiguousRewrite('Malformed deferred cardinal spelling; use the original pipeline.')
+            cache_key = (spelling, precision_delta)
+            if cacheable and cache_key in self._cardinal_tag_cache:
+                fields = copy.deepcopy(self._cardinal_tag_cache[cache_key])
+                self._cardinal_tag_cache.move_to_end(cache_key)
+            else:
+                lattice = self._compose_graph(renderer, pynini.escape(spelling))
+                chosen = guarded_best_path(lattice, delta=precision_delta, tagger=True)
+                if chosen.start() == -1:
+                    raise AmbiguousRewrite('The deferred spelling has no original cardinal reading.')
+                parser = TokenParser()
+                try:
+                    parser(chosen.string())
+                    rendered = parser.parse()
+                    if len(rendered) != 1 or set(rendered[0]) != {'cardinal'}:
+                        raise ValueError('Expected one complete original cardinal tag')
+                    fields = rendered[0]['cardinal']
+                    if not isinstance(fields, dict) or not fields:
+                        raise ValueError('Expected original cardinal fields')
+                except Exception as error:
+                    raise AmbiguousRewrite('Cannot replay the original cardinal structure safely.') from error
+                if cacheable:
+                    self._cardinal_tag_cache[cache_key] = copy.deepcopy(fields)
+                    if len(self._cardinal_tag_cache) > 1024:
+                        self._cardinal_tag_cache.popitem(last=False)
+            outer['cardinal'] = fields
+        return tokens
+
+    def _normalize(
+        self, text: str, verbose: bool = False, punct_pre_process: bool = False, punct_post_process: bool = False
+    ) -> str:
         """
         Main function. Normalizes tokens from written to spoken form
             e.g. 12 kg -> twelve kilograms
@@ -378,6 +624,18 @@ class Normalizer:
 
         self.parser(tagged_text)
         tokens = self.parser.parse()
+        if getattr(self, 'cardinal_renderer', None) is not None:
+            # Local number costs can differ before they round to the same
+            # float32 cost in a larger sentence. Replay must use the full
+            # tagging context's precision scale, including partial path costs.
+            scale = 0.0
+            for state in tagged_lattice.states():
+                final_weight = float(tagged_lattice.final(state))
+                if isfinite(final_weight):
+                    scale += abs(final_weight)
+                scale += sum(abs(float(arc.weight)) for arc in tagged_lattice.arcs(state))
+            precision_delta = max(1e-6, 8 * 2**-23 * max(1.0, scale))
+            tokens = self._replay_cardinals(tokens, precision_delta=precision_delta)
         split_tokens = self._split_tokens_to_reduce_number_of_permutations(tokens)
         output = ""
         for s in split_tokens:
@@ -394,6 +652,8 @@ class Normalizer:
                     logger.warning(f"No permutations were generated from tokens {s}")
                     return text
                 output += ' ' + Normalizer.select_verbalizer(verbalizer_lattice)
+            except AmbiguousRewrite:
+                raise
             except Exception as e:
                 logger.warning("Failed text: " + text + str(e))
                 return text
@@ -472,6 +732,8 @@ class Normalizer:
             text_field: name of the field in the manifest to normalize
             **kwargs are need for audio-based normalization that requires extra args
         """
+        from joblib import Parallel, delayed
+        from tqdm import tqdm
 
         def _process_batch(
             batch_idx: int,
@@ -657,8 +919,12 @@ class Normalizer:
 
         Returns: tagged lattice
         """
-        lattice = text @ self.tagger.fst
-        return lattice
+        lattice = self._compose_graph(self.tagger, text)
+        return (
+            guarded_best_path(lattice, tagger=True)
+            if getattr(self, '_baseline_normalizer', None) is not None
+            else lattice
+        )
 
     @staticmethod
     def select_tag(lattice: 'pynini.FstLike') -> str:
@@ -683,8 +949,8 @@ class Normalizer:
 
         Returns: verbalized lattice
         """
-        lattice = tagged_text @ self.verbalizer.fst
-        return lattice
+        lattice = self._compose_graph(self.verbalizer, tagged_text)
+        return guarded_best_path(lattice) if getattr(self, '_baseline_normalizer', None) is not None else lattice
 
     @staticmethod
     def select_verbalizer(lattice: 'pynini.FstLike') -> str:
@@ -717,7 +983,13 @@ class Normalizer:
         normalized_text = pynini.escape(normalized_text)
 
         if self.post_processor is not None:
-            normalized_text = top_rewrite(normalized_text, self.post_processor.fst)
+            if callable(getattr(self.post_processor, 'compose', None)):
+                lattice = self._compose_graph(self.post_processor, normalized_text, compose_filter='alt_sequence')
+                if lattice.start() == pynini.NO_STATE_ID:
+                    raise RewriteError('Composition failure')
+                normalized_text = lattice_to_top_string(lattice.project('output').rmepsilon())
+            else:
+                normalized_text = top_rewrite(normalized_text, self.post_processor.fst)
         return normalized_text
 
 
@@ -749,7 +1021,7 @@ def parse_args():
     parser.add_argument(
         "--language",
         help="language",
-        choices=["en", "de", "es", "fr", "hu", "sv", "zh", "ar", "it", "hy", "ja", "hi", "ko", "vi", "pt"],
+        choices=["en", "de", "es", "fr", "hu", "sv", "zh", "ar", "it", "hy", "ja", "hi", "ko", "vi", "pt", "rw", "ru"],
         default="en",
         type=str,
     )
@@ -792,6 +1064,16 @@ def parse_args():
         type=str,
     )
     parser.add_argument("--n_jobs", default=-2, type=int, help="The maximum number of concurrently running jobs")
+    parser.add_argument('--lookahead_dir', help='Directory containing an exported OpenFst lookahead tagger')
+    parser.add_argument(
+        '--defer_cardinal', action='store_true', help='Enable guarded language-specific cardinal deferral'
+    )
+    parser.add_argument('--runtime_dir', help='Load a complete paired deferred runtime bundle')
+    parser.add_argument('--runtime_variant', choices=['optimized', 'baseline'], default='optimized')
+    parser.add_argument(
+        '--non_deterministic', action='store_true', help='Use the existing single-best Russian grammar'
+    )
+    parser.add_argument('--export_runtime', help='Export a paired deferred runtime with lookahead to a new directory')
     parser.add_argument("--batch_size", default=200, type=int, help="Number of examples for each process")
     parser.add_argument(
         "--max_number_of_permutations_per_split",
@@ -806,7 +1088,7 @@ if __name__ == "__main__":
     args = parse_args()
     whitelist = os.path.abspath(args.whitelist) if args.whitelist else None
 
-    if not args.input_string and not args.input_file:
+    if not args.input_string and not args.input_file and not args.export_runtime:
         raise ValueError("Either `--text` or `--input_file` required")
 
     normalizer = Normalizer(
@@ -816,8 +1098,15 @@ if __name__ == "__main__":
         overwrite_cache=args.overwrite_cache,
         whitelist=whitelist,
         lang=args.language,
+        deterministic=not args.non_deterministic,
         max_number_of_permutations_per_split=args.max_number_of_permutations_per_split,
+        lookahead_dir=args.lookahead_dir,
+        defer_cardinal=args.defer_cardinal,
+        runtime_dir=args.runtime_dir,
+        runtime_variant=args.runtime_variant,
     )
+    if args.export_runtime:
+        print(normalizer.export_runtime(args.export_runtime))
     start_time = perf_counter()
     if args.input_string:
         output = normalizer.normalize(

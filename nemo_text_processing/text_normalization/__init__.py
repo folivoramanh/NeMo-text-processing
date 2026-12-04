@@ -12,5 +12,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from nemo_text_processing.text_normalization.normalize import Normalizer
-from nemo_text_processing.text_normalization.normalize_with_audio import NormalizerWithAudio
+"""Public normalizers, imported only when their classes are requested.
+
+Importing a compiled serving/bundle module should not also import the source
+normalizer or the optional audio-alignment stack. Class objects retain their
+original modules and identities, including for existing pickle references.
+"""
+
+__all__ = ['Normalizer', 'NormalizerWithAudio']
+
+
+def __getattr__(name):
+    if name == 'Normalizer':
+        from nemo_text_processing.text_normalization.normalize import Normalizer
+
+        value = Normalizer
+    elif name == 'NormalizerWithAudio':
+        from nemo_text_processing.text_normalization.normalize_with_audio import NormalizerWithAudio
+
+        value = NormalizerWithAudio
+    else:
+        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))

@@ -1,0 +1,315 @@
+{
+  "protocol": {
+    "description": "Fresh interpreter, import-only; no Normalizer instances, source grammar construction, or normalization queries.",
+    "original_revision": "dc3b5d23c41bfb8c6e2759bb9b8085c6ff2c24c8",
+    "samples_per_variant": 5,
+    "order": "Alternating paired order across rounds: original/new then new/original.",
+    "clock": "time.perf_counter",
+    "import_ms": "Child elapsed time around importlib.import_module(normalize), after common stdlib harness imports.",
+    "wall_ms": "Parent elapsed time around complete subprocess launch/import/JSON output/exit.",
+    "cache_note": "Fresh processes with existing OS and installed-module bytecode caches; filesystem caches were not flushed. PYTHONDONTWRITEBYTECODE=1 prevents new bytecode writes.",
+    "idle_note": "Run after all full-test jobs and workers=0/2 serving benchmark jobs completed, with no competing deliberate CPU benchmark.",
+    "python": "/opt/homebrew/anaconda3/envs/nemo_tn/bin/python",
+    "python_version": "3.12.2",
+    "platform": "macOS-26.7.1-arm64-arm-64bit",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "DYLD_LIBRARY_PATH": "/private/tmp/nemo-tn-lookahead-plugins-20261121:/opt/homebrew/anaconda3/envs/nemo_tn/lib",
+    "roots": {
+      "original_dc3": "/private/tmp/nemo-multilingual-baseline-20261204",
+      "multilingual_runtime": "/private/tmp/nemo-multilingual-runtime-20261204"
+    }
+  },
+  "source_sha256_before": {
+    "original_dc3": {
+      "nemo_text_processing/text_normalization/__init__.py": "cb8cef5eddad1eae25fb2d8800b2160512ac84d9ed802f2c8d3855910960b65e",
+      "nemo_text_processing/text_normalization/normalize.py": "46af6f0fd59bbb44b1005ed0e2aa9b0ead6f61eab32000acb936d6c5e3a19460",
+      "nemo_text_processing/text_normalization/normalize_with_audio.py": "a723d89125f985d6ff97ea255f1836350644cdafeec0e095a5868f3fb8643ffb",
+      "nemo_text_processing/text_normalization/data_loader_utils.py": "d970eeae1d806a3c792bbd239caf2ae8543902017a093477751afd47d2effe83"
+    },
+    "multilingual_runtime": {
+      "nemo_text_processing/text_normalization/__init__.py": "e7abe2ccda48311b3ba5c0f66a9d29d1240558a675e44422eb8fae71a6c61b75",
+      "nemo_text_processing/text_normalization/normalize.py": "fe089103b1aa709c3972cfbb346a98acfa8816385c2a0b60df472d85e5ef8c00",
+      "nemo_text_processing/text_normalization/normalize_with_audio.py": "a723d89125f985d6ff97ea255f1836350644cdafeec0e095a5868f3fb8643ffb",
+      "nemo_text_processing/text_normalization/data_loader_utils.py": "d970eeae1d806a3c792bbd239caf2ae8543902017a093477751afd47d2effe83",
+      "nemo_text_processing/text_normalization/optimal_path.py": "53b19a308314ea1e11fa91dd36cb2a39653d9b7115d3ce9583848da7d01d8254",
+      "nemo_text_processing/text_normalization/lookahead.py": "12f697efb44f85650e8f33134b8dd0aea812549c64fc8bb27d6dbe8d97e35e97"
+    }
+  },
+  "source_sha256_after": {
+    "original_dc3": {
+      "nemo_text_processing/text_normalization/__init__.py": "cb8cef5eddad1eae25fb2d8800b2160512ac84d9ed802f2c8d3855910960b65e",
+      "nemo_text_processing/text_normalization/normalize.py": "46af6f0fd59bbb44b1005ed0e2aa9b0ead6f61eab32000acb936d6c5e3a19460",
+      "nemo_text_processing/text_normalization/normalize_with_audio.py": "a723d89125f985d6ff97ea255f1836350644cdafeec0e095a5868f3fb8643ffb",
+      "nemo_text_processing/text_normalization/data_loader_utils.py": "d970eeae1d806a3c792bbd239caf2ae8543902017a093477751afd47d2effe83"
+    },
+    "multilingual_runtime": {
+      "nemo_text_processing/text_normalization/__init__.py": "e7abe2ccda48311b3ba5c0f66a9d29d1240558a675e44422eb8fae71a6c61b75",
+      "nemo_text_processing/text_normalization/normalize.py": "fe089103b1aa709c3972cfbb346a98acfa8816385c2a0b60df472d85e5ef8c00",
+      "nemo_text_processing/text_normalization/normalize_with_audio.py": "a723d89125f985d6ff97ea255f1836350644cdafeec0e095a5868f3fb8643ffb",
+      "nemo_text_processing/text_normalization/data_loader_utils.py": "d970eeae1d806a3c792bbd239caf2ae8543902017a093477751afd47d2effe83",
+      "nemo_text_processing/text_normalization/optimal_path.py": "53b19a308314ea1e11fa91dd36cb2a39653d9b7115d3ce9583848da7d01d8254",
+      "nemo_text_processing/text_normalization/lookahead.py": "12f697efb44f85650e8f33134b8dd0aea812549c64fc8bb27d6dbe8d97e35e97"
+    }
+  },
+  "source_hashes_unchanged": true,
+  "execution_order": [
+    {
+      "round": 1,
+      "variant": "original_dc3"
+    },
+    {
+      "round": 1,
+      "variant": "multilingual_runtime"
+    },
+    {
+      "round": 2,
+      "variant": "multilingual_runtime"
+    },
+    {
+      "round": 2,
+      "variant": "original_dc3"
+    },
+    {
+      "round": 3,
+      "variant": "original_dc3"
+    },
+    {
+      "round": 3,
+      "variant": "multilingual_runtime"
+    },
+    {
+      "round": 4,
+      "variant": "multilingual_runtime"
+    },
+    {
+      "round": 4,
+      "variant": "original_dc3"
+    },
+    {
+      "round": 5,
+      "variant": "original_dc3"
+    },
+    {
+      "round": 5,
+      "variant": "multilingual_runtime"
+    }
+  ],
+  "samples": {
+    "original_dc3": [
+      {
+        "import_ms": 691.3021669606678,
+        "origin": "/private/tmp/nemo-multilingual-baseline-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": true,
+          "numpy": true,
+          "sacremoses": true,
+          "editdistance": true,
+          "cdifflib": true,
+          "nemo_text_processing.text_normalization.normalize_with_audio": true
+        },
+        "language_builders_loaded": [],
+        "round": 1,
+        "wall_ms": 774.7539170086384
+      },
+      {
+        "import_ms": 517.9004170349799,
+        "origin": "/private/tmp/nemo-multilingual-baseline-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": true,
+          "numpy": true,
+          "sacremoses": true,
+          "editdistance": true,
+          "cdifflib": true,
+          "nemo_text_processing.text_normalization.normalize_with_audio": true
+        },
+        "language_builders_loaded": [],
+        "round": 2,
+        "wall_ms": 583.1538750207983
+      },
+      {
+        "import_ms": 563.3507909951732,
+        "origin": "/private/tmp/nemo-multilingual-baseline-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": true,
+          "numpy": true,
+          "sacremoses": true,
+          "editdistance": true,
+          "cdifflib": true,
+          "nemo_text_processing.text_normalization.normalize_with_audio": true
+        },
+        "language_builders_loaded": [],
+        "round": 3,
+        "wall_ms": 650.1097080181353
+      },
+      {
+        "import_ms": 520.9692500066012,
+        "origin": "/private/tmp/nemo-multilingual-baseline-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": true,
+          "numpy": true,
+          "sacremoses": true,
+          "editdistance": true,
+          "cdifflib": true,
+          "nemo_text_processing.text_normalization.normalize_with_audio": true
+        },
+        "language_builders_loaded": [],
+        "round": 4,
+        "wall_ms": 584.5132920076139
+      },
+      {
+        "import_ms": 618.3735000086017,
+        "origin": "/private/tmp/nemo-multilingual-baseline-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": true,
+          "numpy": true,
+          "sacremoses": true,
+          "editdistance": true,
+          "cdifflib": true,
+          "nemo_text_processing.text_normalization.normalize_with_audio": true
+        },
+        "language_builders_loaded": [],
+        "round": 5,
+        "wall_ms": 693.4426249936223
+      }
+    ],
+    "multilingual_runtime": [
+      {
+        "import_ms": 43.27041597571224,
+        "origin": "/private/tmp/nemo-multilingual-runtime-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": false,
+          "numpy": false,
+          "sacremoses": false,
+          "editdistance": false,
+          "cdifflib": false,
+          "nemo_text_processing.text_normalization.normalize_with_audio": false
+        },
+        "language_builders_loaded": [],
+        "round": 1,
+        "wall_ms": 103.27595798298717
+      },
+      {
+        "import_ms": 31.065499992109835,
+        "origin": "/private/tmp/nemo-multilingual-runtime-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": false,
+          "numpy": false,
+          "sacremoses": false,
+          "editdistance": false,
+          "cdifflib": false,
+          "nemo_text_processing.text_normalization.normalize_with_audio": false
+        },
+        "language_builders_loaded": [],
+        "round": 2,
+        "wall_ms": 87.09104103036225
+      },
+      {
+        "import_ms": 47.54537501139566,
+        "origin": "/private/tmp/nemo-multilingual-runtime-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": false,
+          "numpy": false,
+          "sacremoses": false,
+          "editdistance": false,
+          "cdifflib": false,
+          "nemo_text_processing.text_normalization.normalize_with_audio": false
+        },
+        "language_builders_loaded": [],
+        "round": 3,
+        "wall_ms": 120.61316601466388
+      },
+      {
+        "import_ms": 32.23954199347645,
+        "origin": "/private/tmp/nemo-multilingual-runtime-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": false,
+          "numpy": false,
+          "sacremoses": false,
+          "editdistance": false,
+          "cdifflib": false,
+          "nemo_text_processing.text_normalization.normalize_with_audio": false
+        },
+        "language_builders_loaded": [],
+        "round": 4,
+        "wall_ms": 86.30220900522545
+      },
+      {
+        "import_ms": 39.51795800821856,
+        "origin": "/private/tmp/nemo-multilingual-runtime-20261204/nemo_text_processing/text_normalization/normalize.py",
+        "dependencies_loaded": {
+          "joblib": false,
+          "numpy": false,
+          "sacremoses": false,
+          "editdistance": false,
+          "cdifflib": false,
+          "nemo_text_processing.text_normalization.normalize_with_audio": false
+        },
+        "language_builders_loaded": [],
+        "round": 5,
+        "wall_ms": 105.4779160185717
+      }
+    ]
+  },
+  "summary": {
+    "original_dc3": {
+      "import_ms": {
+        "median": 563.3507909951732,
+        "min": 517.9004170349799,
+        "max": 691.3021669606678,
+        "samples": [
+          691.3021669606678,
+          517.9004170349799,
+          563.3507909951732,
+          520.9692500066012,
+          618.3735000086017
+        ]
+      },
+      "wall_ms": {
+        "median": 650.1097080181353,
+        "min": 583.1538750207983,
+        "max": 774.7539170086384,
+        "samples": [
+          774.7539170086384,
+          583.1538750207983,
+          650.1097080181353,
+          584.5132920076139,
+          693.4426249936223
+        ]
+      }
+    },
+    "multilingual_runtime": {
+      "import_ms": {
+        "median": 39.51795800821856,
+        "min": 31.065499992109835,
+        "max": 47.54537501139566,
+        "samples": [
+          43.27041597571224,
+          31.065499992109835,
+          47.54537501139566,
+          32.23954199347645,
+          39.51795800821856
+        ]
+      },
+      "wall_ms": {
+        "median": 103.27595798298717,
+        "min": 86.30220900522545,
+        "max": 120.61316601466388,
+        "samples": [
+          103.27595798298717,
+          87.09104103036225,
+          120.61316601466388,
+          86.30220900522545,
+          105.4779160185717
+        ]
+      }
+    }
+  },
+  "median_comparison": {
+    "import_reduction_ms": 523.8328329869546,
+    "import_reduction_percent": 92.98519525668738,
+    "import_speedup": 14.255564289987175,
+    "wall_reduction_ms": 546.8337500351481,
+    "wall_reduction_percent": 84.11407233129547,
+    "wall_speedup": 6.294879473548229
+  }
+}

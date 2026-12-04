@@ -18,6 +18,12 @@ import os
 import pynini
 from pynini.lib import pynutil
 
+from nemo_text_processing.text_normalization.deferred_cardinal import (
+    defer_cardinal_graph,
+    deferred_cardinal_cache_entries,
+    deferred_cardinal_cache_path,
+    load_cardinal_renderer,
+)
 from nemo_text_processing.text_normalization.hi.graph_utils import (
     NEMO_SPACE,
     NEMO_WHITE_SPACE,
@@ -65,6 +71,7 @@ class ClassifyFst(GraphFst):
         cache_dir: str = None,
         overwrite_cache: bool = False,
         whitelist: str = None,
+        defer_cardinal: bool = False,
     ):
         super().__init__(name="tokenize_and_classify", kind="classify", deterministic=deterministic)
 
@@ -76,8 +83,12 @@ class ClassifyFst(GraphFst):
                 cache_dir,
                 f"hi_tn_{deterministic}_deterministic_{input_case}_{whitelist_file}_tokenize.far",
             )
+        if defer_cardinal:
+            far_file = deferred_cardinal_cache_path(far_file, whitelist)
         if not overwrite_cache and far_file and os.path.exists(far_file):
             self.fst = pynini.Far(far_file, mode="r")["tokenize_and_classify"]
+            if defer_cardinal:
+                self.cardinal_renderer = load_cardinal_renderer(far_file)
             logging.info(f"ClassifyFst.fst was restored from {far_file}.")
         else:
             logging.info(f"Creating ClassifyFst grammars.")
@@ -130,6 +141,9 @@ class ClassifyFst(GraphFst):
             electronic = ElectronicFst(deterministic=deterministic)
             electronic_graph = electronic.fst
 
+            if defer_cardinal:
+                cardinal_graph, self.cardinal_renderer = defer_cardinal_graph(cardinal_graph)
+
             classify = (
                 pynutil.add_weight(whitelist_graph, 1.01)
                 | pynutil.add_weight(cardinal_graph, 1.1)
@@ -177,5 +191,10 @@ class ClassifyFst(GraphFst):
             self.fst = graph.optimize()
 
             if far_file:
-                generator_main(far_file, {"tokenize_and_classify": self.fst})
+                generator_main(
+                    far_file,
+                    deferred_cardinal_cache_entries(
+                        {"tokenize_and_classify": self.fst}, self.cardinal_renderer if defer_cardinal else None
+                    ),
+                )
                 logging.info(f"ClassifyFst grammars are saved to {far_file}.")
