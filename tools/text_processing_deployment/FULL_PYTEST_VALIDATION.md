@@ -1,5 +1,9 @@
 # Full pytest validation for deferred English cardinals
 
+> Historical November 26 English-only feature validation against fork base
+> `255bbf8b`. Current multilingual coverage and the newer baseline are documented
+> in [multilingual pytest validation](MULTILINGUAL_PYTEST_VALIDATION.md).
+
 Validation date: November 26, 2026. The tested environment is macOS arm64,
 Python 3.12.2, pytest 8.4.0, Pynini 2.1.6.post1, and OpenFst 1.8.3 with the
 lookahead plugin available. The unchanged personal-fork baseline is

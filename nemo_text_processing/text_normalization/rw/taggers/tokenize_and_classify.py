@@ -18,6 +18,12 @@ import os
 import pynini
 from pynini.lib import pynutil
 
+from nemo_text_processing.text_normalization.deferred_cardinal import (
+    defer_cardinal_graph,
+    deferred_cardinal_cache_entries,
+    deferred_cardinal_cache_path,
+    load_cardinal_renderer,
+)
 from nemo_text_processing.text_normalization.en.taggers.punctuation import PunctuationFst
 from nemo_text_processing.text_normalization.en.taggers.word import WordFst
 from nemo_text_processing.text_normalization.rw.graph_utils import (
@@ -39,15 +45,20 @@ class ClassifyFst(GraphFst):
         overwrite_cache: bool = False,
         deterministic: bool = True,
         whitelist: str = None,
+        defer_cardinal: bool = False,
     ):
         super().__init__(name='tokenize_and_classify', kind='classify', deterministic=deterministic)
         far_file = None
         if cache_dir is not None and cache_dir != "None":
             os.makedirs(cache_dir, exist_ok=True)
             far_file = os.path.join(cache_dir, "rw_tn_tokenize_and_classify.far")
+        if defer_cardinal:
+            far_file = deferred_cardinal_cache_path(far_file, whitelist)
         if not overwrite_cache and far_file and os.path.exists(far_file):
             print("FAR file: ", far_file)
             self.fst = pynini.Far(far_file, mode="r")["TOKENIZE_AND_CLASSIFY"]
+            if defer_cardinal:
+                self.cardinal_renderer = load_cardinal_renderer(far_file)
         else:
             cardinal = CardinalFst()
             cardinal_graph = cardinal.fst
@@ -58,6 +69,9 @@ class ClassifyFst(GraphFst):
             word_graph = WordFst(punctuation=punctuation).fst
 
             whitelist_graph = WhiteListFst().fst
+            if defer_cardinal:
+                cardinal_graph, self.cardinal_renderer = defer_cardinal_graph(cardinal_graph)
+
             classify = (
                 pynutil.add_weight(time_graph, 1.05)
                 | pynutil.add_weight(cardinal_graph, 1.1)
@@ -75,4 +89,9 @@ class ClassifyFst(GraphFst):
             graph = delete_space + graph + delete_space
             self.fst = graph.optimize()
             if far_file:
-                generator_main(far_file, {"TOKENIZE_AND_CLASSIFY": self.fst})
+                generator_main(
+                    far_file,
+                    deferred_cardinal_cache_entries(
+                        {"TOKENIZE_AND_CLASSIFY": self.fst}, self.cardinal_renderer if defer_cardinal else None
+                    ),
+                )

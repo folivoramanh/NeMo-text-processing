@@ -125,14 +125,14 @@ def test_constructor_pairs_raw_cardinal_grammars_without_changing_the_default(no
     native_tag = Normalizer.select_tag(ordinary.find_tags('42'))
     raw_tag = Normalizer.select_tag(deferred.find_tags('42'))
     assert 'integer: "forty two"' in native_tag
-    assert 'integer: "42"' in raw_tag
+    assert 'raw_value: "42"' in raw_tag
     assert ordinary.normalize('42') == deferred.normalize('42') == 'forty two'
     assert deferred.last_fallback_reason is None
 
 
-@pytest.mark.parametrize('options', [{'lang': 'vi'}, {'deterministic': False}, {'lm': True}])
+@pytest.mark.parametrize('options', [{'deterministic': False}, {'lm': True}])
 def test_deferred_constructor_rejects_unsupported_grammars(options):
-    with pytest.raises(ValueError, match='deterministic English'):
+    with pytest.raises(ValueError, match='deterministic|LM'):
         Normalizer(input_case='cased', defer_cardinal=True, **options)
 
 
@@ -162,16 +162,14 @@ def test_runtime_constructor_rejects_incompatible_options(tmp_path, options):
 
 
 @pytest.mark.parametrize('text,expected', SERIAL_CASES)
-def test_serial_ties_preserve_the_exact_ordinary_reading(deferred, baseline_output, text, expected):
+def test_serials_preserve_the_exact_ordinary_reading(deferred, baseline_output, text, expected):
     assert baseline_output(text) == expected
     assert deferred.normalize(text) == expected
-    assert deferred.last_fallback_reason == 'ambiguous_rewrite'
 
 
 @pytest.mark.parametrize('text', LOOKAHEAD_COUNTEREXAMPLES, ids=[f'D{i:02d}' for i in range(3, 11)])
-def test_lookahead_counterexamples_fall_back_to_the_ordinary_reading(deferred, baseline_output, text):
+def test_lookahead_counterexamples_keep_the_ordinary_reading(deferred, baseline_output, text):
     assert deferred.normalize(text) == baseline_output(text)
-    assert deferred.last_fallback_reason == 'ambiguous_rewrite'
 
 
 @pytest.mark.parametrize('case', REPLAY_CASES, ids=[f'replay-{i:02d}' for i in range(len(REPLAY_CASES))])
@@ -207,8 +205,8 @@ def test_fallback_reason_is_reset_for_each_call(deferred):
     assert deferred.last_fallback_reason == 'numeric_scope'
     assert deferred.normalize('42') == 'forty two'
     assert deferred.last_fallback_reason is None
-    deferred.normalize('31/31/100')
-    assert deferred.last_fallback_reason == 'ambiguous_rewrite'
+    deferred.normalize('1000000000000')
+    assert deferred.last_fallback_reason == 'numeric_scope'
     assert deferred.normalize('  ') == ''
     assert deferred.last_fallback_reason is None
 

@@ -18,6 +18,12 @@ import time
 import pynini
 from pynini.lib import pynutil
 
+from nemo_text_processing.text_normalization.deferred_cardinal import (
+    defer_cardinal_graph,
+    deferred_cardinal_cache_entries,
+    deferred_cardinal_cache_path,
+    load_cardinal_renderer,
+)
 from nemo_text_processing.text_normalization.en.graph_utils import (
     NEMO_WHITE_SPACE,
     GraphFst,
@@ -61,7 +67,7 @@ class ClassifyFst(GraphFst):
         cache_dir: path to a dir with .far grammar file. Set to None to avoid using cache.
         overwrite_cache: set to True to overwrite .far files
         whitelist: path to a file with whitelist replacements
-        defer_cardinal: experimental; requires a matching deferred-cardinal verbalizer.
+        defer_cardinal: retain raw top-level cardinal spelling and expose its original tag renderer.
     """
 
     def __init__(
@@ -74,33 +80,26 @@ class ClassifyFst(GraphFst):
         defer_cardinal: bool = False,
     ):
         super().__init__(name="tokenize_and_classify", kind="classify", deterministic=deterministic)
-        if defer_cardinal and not deterministic:
-            raise ValueError('Deferred cardinal verbalization currently supports deterministic TN only.')
-
         far_file = None
         if cache_dir is not None and cache_dir != "None":
             os.makedirs(cache_dir, exist_ok=True)
             whitelist_file = os.path.basename(whitelist) if whitelist else ""
-            cache_variant = ''
-            if defer_cardinal:
-                from nemo_text_processing.text_normalization.deferred_runtime import deferred_cache_suffix
-
-                # Raw graphs have a separate ABI; custom whitelist contents,
-                # including edits under the same basename, identify the cache.
-                whitelist_file = ''
-                cache_variant = deferred_cache_suffix(whitelist)
             far_file = os.path.join(
                 cache_dir,
-                f"en_tn_{deterministic}_deterministic_{input_case}_{whitelist_file}{cache_variant}_tokenize.far",
+                f"en_tn_{deterministic}_deterministic_{input_case}_{whitelist_file}_tokenize.far",
             )
+        if defer_cardinal:
+            far_file = deferred_cardinal_cache_path(far_file, whitelist)
         if not overwrite_cache and far_file and os.path.exists(far_file):
             self.fst = pynini.Far(far_file, mode="r")["tokenize_and_classify"]
+            if defer_cardinal:
+                self.cardinal_renderer = load_cardinal_renderer(far_file)
             logger.info(f"ClassifyFst.fst was restored from {far_file}.")
         else:
             logger.info(f"Creating ClassifyFst grammars.")
 
             start_time = time.time()
-            cardinal = CardinalFst(deterministic=deterministic, defer_verbalization=defer_cardinal)
+            cardinal = CardinalFst(deterministic=deterministic)
             cardinal_graph = cardinal.fst
             logger.debug(f"cardinal: {time.time() - start_time: .2f}s -- {cardinal_graph.num_states()} nodes")
 
@@ -198,6 +197,9 @@ class ClassifyFst(GraphFst):
                 1,
             )
 
+            if defer_cardinal:
+                cardinal_graph, self.cardinal_renderer = defer_cardinal_graph(cardinal_graph)
+
             classify = (
                 pynutil.add_weight(whitelist_graph, 1.01)
                 | pynutil.add_weight(time_graph, 1.1)
@@ -250,4 +252,9 @@ class ClassifyFst(GraphFst):
             self.fst = graph.optimize()
 
             if far_file:
-                generator_main(far_file, {"tokenize_and_classify": self.fst})
+                generator_main(
+                    far_file,
+                    deferred_cardinal_cache_entries(
+                        {"tokenize_and_classify": self.fst}, self.cardinal_renderer if defer_cardinal else None
+                    ),
+                )

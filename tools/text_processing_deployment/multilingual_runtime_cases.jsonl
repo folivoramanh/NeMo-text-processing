@@ -1,0 +1,196 @@
+{"language": "ar", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "ar", "text": "42 كتاب", "source": "language context regression"}
+{"language": "de", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "de", "text": "21 kg", "source": "language context regression"}
+{"language": "en", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "en", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "es", "text": "21 libros", "source": "language context regression"}
+{"language": "fr", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "fr", "text": "21 euros", "source": "language context regression"}
+{"language": "hi", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "hi", "text": "६ खिलाड़ी आउट", "source": "language context regression"}
+{"language": "hu", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "hu", "text": "21 kg", "source": "language context regression"}
+{"language": "hy", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "hy", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "it", "text": "21 euro", "source": "language context regression"}
+{"language": "ja", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "ja", "text": "3人", "source": "language context regression"}
+{"language": "ko", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "ko", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "pt", "text": "21 livros", "source": "language context regression"}
+{"language": "ru", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "ru", "text": "2300", "source": "language context regression"}
+{"language": "rw", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "rw", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "sv", "text": "21 kg", "source": "language context regression"}
+{"language": "vi", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "vi", "text": "21 kg", "source": "language context regression"}
+{"language": "zh", "text": "0", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "12", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "42", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "123", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "-12", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "1,234", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "1.234", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "3명", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "[12] é", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "31/31/100", "source": "multilingual runtime smoke"}
+{"language": "zh", "text": "3个人", "source": "language context regression"}
+{"language": "vi", "text": "1 tỉ", "source": "Vietnamese cache-pair regression"}
+{"language": "vi", "text": "1,2", "source": "Vietnamese cache-pair regression"}
+{"language": "vi", "text": "1k", "source": "Vietnamese cache-pair regression"}
+{"language": "vi", "text": "ngày 15/01/2024", "source": "Vietnamese cache-pair regression"}
+{"language": "vi", "text": "-12 1/4 nha", "source": "Vietnamese cache-pair regression"}
+{"language": "zh", "text": "१२३", "source": "cold RW to Chinese construction regression"}
+{"language": "zh", "text": "[42], 12!", "source": "cold RW to Chinese construction regression"}
+{"language": "zh", "text": "[42], 12!", "source": "punctuation option regression", "call_flags": {"punct_pre_process": true, "punct_post_process": true}}
+{"language": "ar", "text": "١٢٣", "source": "native digit probe"}
+{"language": "hi", "text": "१२३", "source": "native digit probe"}
+{"language": "ko", "text": "3개", "source": "counter probe"}
+{"language": "en", "text": "I have 125 apples and 42 oranges in 3 boxes with 12 labels.", "source": "cardinal sentence probe"}
+{"language": "en", "text": "On November 20, 2026, we shipped 125 packages weighing 12.5 kg each to 3 offices, and the total cost was $2,450.75, including a 7.5% delivery charge for overnight service.", "source": "mixed sentence probe"}

@@ -1,5 +1,10 @@
 # English TN: guarded deferred cardinal rendering
 
+> Historical English schema 1 proposal and November measurements. The current
+> multilingual implementation uses a different raw token contract and full
+> cardinal replay; see [the multilingual runtime proposal](MULTILINGUAL_RUNTIME.md)
+> for current APIs, scope, measurements, and validation.
+
 **Status:** implemented, experimental, and opt-in; the ordinary runtime remains
 the default. Both deferred configurations retry a complete native baseline pair
 when the optimized result is ambiguous or outside scope.

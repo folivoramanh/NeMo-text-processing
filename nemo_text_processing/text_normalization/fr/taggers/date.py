@@ -38,7 +38,7 @@ class DateFst(GraphFst):
 
         # '03' -> 'mars'
         normalize_month_number = optional_leading_zero @ pynini.union(*[str(x) for x in range(1, 13)])
-        number_to_month = month_numbers.optimize()
+        number_to_month = month_numbers.copy().optimize()
         month_graph = normalize_month_number @ number_to_month
         self.month_graph = pynutil.insert("month: \"") + month_graph + pynutil.insert("\"")
 
@@ -62,7 +62,9 @@ class DateFst(GraphFst):
             )
 
         # Accepts "janvier", "février", etc
-        month_name_graph = pynutil.insert("month: \"") + month_numbers.project("output") + pynutil.insert("\"")
+        month_name_graph = (
+            pynutil.insert("month: \"") + number_to_month.copy().project("output") + pynutil.insert("\"")
+        )
 
         self.fst |= (
             pynutil.insert("date { ")

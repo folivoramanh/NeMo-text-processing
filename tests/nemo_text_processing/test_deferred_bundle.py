@@ -16,11 +16,13 @@ import hashlib
 import json
 import pickle
 import shutil
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
 import pynini
 import pytest
+import pywrapfst
 
 from nemo_text_processing.text_normalization.deferred_runtime import (
     deferred_cache_directory,
@@ -29,6 +31,8 @@ from nemo_text_processing.text_normalization.deferred_runtime import (
     load_deferred_runtime,
 )
 from nemo_text_processing.text_normalization.lookahead import LookaheadTagger
+from nemo_text_processing.text_normalization.normalize import Normalizer
+from nemo_text_processing.text_normalization.token_parser import TokenParser
 
 pytestmark = [pytest.mark.unit, pytest.mark.run_only_on('CPU')]
 
@@ -43,9 +47,12 @@ def source_normalizer():
         lang='en',
         input_case='cased',
         defer_cardinal=True,
+        deterministic=True,
         whitelist=None,
+        _max_numeric_digits=12,
         tagger=_graph('12', 'raw12'),
         verbalizer=_graph('raw12', 'twelve'),
+        cardinal_renderer=_graph('12', 'cardinal { integer: "twelve" }'),
         post_processor=_graph('twelve', 'TWELVE'),
         _baseline_normalizer=SimpleNamespace(
             tagger=_graph('12', 'spoken12'), verbalizer=_graph('spoken12', 'baseline twelve')
@@ -68,7 +75,8 @@ def bundle(request, source_normalizer, tmp_path):
 
 
 def _rewrite(tagger, text):
-    lattice = tagger.compose(pynini.escape(text)) if isinstance(tagger, LookaheadTagger) else text @ tagger.fst
+    compose = getattr(tagger, 'compose', None)
+    lattice = compose(pynini.escape(text)) if callable(compose) else pynini.escape(text) @ tagger.fst
     return pynini.shortestpath(lattice).string()
 
 
@@ -83,6 +91,7 @@ def test_bundle_roundtrip_contains_both_complete_pairs(bundle):
     assert _rewrite(runtime.baseline_tagger, '12') == 'spoken12'
     assert _rewrite(runtime.baseline_verbalizer, 'spoken12') == 'baseline twelve'
     assert _rewrite(runtime.post_processor, 'twelve') == 'TWELVE'
+    assert _rewrite(runtime.cardinal_renderer, '12') == 'cardinal { integer: "twelve" }'
     assert runtime.max_numeric_digits == 12
     assert runtime.manifest_sha256 == hashlib.sha256((bundle / 'manifest.json').read_bytes()).hexdigest()
 
@@ -97,6 +106,81 @@ def test_bundle_graphs_pickle_and_retain_matcher(bundle):
         assert restored.tagger.fst.fst_type() == 'ilabel_lookahead'
 
 
+def test_schema_two_exports_native_const_graphs_without_mutating_the_source(bundle, source_normalizer):
+    manifest = json.loads((bundle / 'manifest.json').read_text())
+    assert manifest['schema_version'] == 2
+    assert manifest['native_fst_type'] == 'const'
+    assert source_normalizer.tagger.fst.fst_type() == 'vector'
+    for name in manifest['sha256']:
+        if name.endswith('.fst') and not name.startswith('raw/lookahead/'):
+            assert pywrapfst.Fst.read(str(bundle / name)).fst_type() == 'const'
+
+
+def test_bundle_is_verified_once_and_worker_serialization_shares_unchanged_handles(bundle, monkeypatch):
+    import nemo_text_processing.text_normalization.deferred_runtime as deferred_runtime
+
+    original = deferred_runtime._sha256
+    hashed = Counter()
+
+    def counted(path):
+        hashed[str(Path(path).relative_to(bundle))] += 1
+        return original(path)
+
+    monkeypatch.setattr(deferred_runtime, '_sha256', counted)
+    runtime = _load(bundle)
+    expected = set(json.loads((bundle / 'manifest.json').read_text())['sha256'])
+    assert set(hashed) == expected
+    assert set(hashed.values()) == {1}
+    restored = pickle.loads(pickle.dumps(runtime))
+    assert restored.descriptor is runtime.descriptor
+    assert restored.tagger.descriptor is restored.verbalizer.descriptor
+    assert set(hashed.values()) == {1}
+
+
+def test_legacy_schema_one_raw_verbalizer_bundle_still_normalizes(tmp_path):
+    directory = tmp_path / 'legacy'
+    (directory / 'raw').mkdir(parents=True)
+    (directory / 'baseline').mkdir()
+    helper = Normalizer.__new__(Normalizer)
+
+    def serialize(tag):
+        parser = TokenParser()
+        parser(tag)
+        return next(helper.generate_permutations(parser.parse()))
+
+    raw_tag = 'tokens { cardinal { integer: "12" } }'
+    spoken_tag = 'tokens { cardinal { integer: "twelve" } }'
+    graphs = {
+        'raw/tagger.fst': pynini.cross('12', raw_tag),
+        'raw/verbalizer.fst': pynini.cross(pynini.escape(serialize(raw_tag)), 'twelve'),
+        'baseline/tagger.fst': pynini.cross('12', spoken_tag),
+        'baseline/verbalizer.fst': pynini.cross(pynini.escape(serialize(spoken_tag)), 'twelve'),
+    }
+    for name, graph in graphs.items():
+        graph.write(str(directory / name))
+    manifest = {
+        'kind': 'nemo_deferred_cardinal_runtime',
+        'schema_version': 1,
+        'grammar_abi': 'english_deferred_cardinal_v1',
+        'language': 'en',
+        'input_case': 'cased',
+        'mode': 'tn',
+        'deterministic': True,
+        'defer_cardinal': True,
+        'max_numeric_digits': 12,
+        'backend': 'native',
+        'post_process': False,
+        'whitelist': {'kind': 'default'},
+        'sha256': {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in graphs},
+    }
+    (directory / 'manifest.json').write_text(json.dumps(manifest))
+    runtime = _load(directory)
+    assert runtime.cardinal_renderer is None
+    assert runtime.replay_cardinal is False
+    normalizer = Normalizer(input_case='cased', runtime_dir=str(directory), post_process=False)
+    assert normalizer.normalize('12') == 'twelve'
+
+
 def test_nested_matcher_retains_the_deferred_pair_contract(bundle):
     metadata_path = bundle / 'raw/lookahead/metadata.json'
     if not metadata_path.exists():
@@ -104,7 +188,7 @@ def test_nested_matcher_retains_the_deferred_pair_contract(bundle):
         return
     metadata = json.loads(metadata_path.read_text())
     assert metadata['defer_cardinal'] is True
-    assert metadata['grammar_abi'] == 'english_deferred_cardinal_v1'
+    assert metadata['grammar_abi'] == 'multilingual_deferred_cardinal_v2'
 
 
 @pytest.mark.parametrize(
@@ -131,7 +215,8 @@ def test_bundle_rejects_missing_or_mismatched_nested_cardinal_contract(bundle, f
 
 
 @pytest.mark.parametrize(
-    'component', ['tagger', 'verbalizer', 'baseline_tagger', 'baseline_verbalizer', 'post_processor']
+    'component',
+    ['tagger', 'verbalizer', 'cardinal_renderer', 'baseline_tagger', 'baseline_verbalizer', 'post_processor'],
 )
 def test_each_pickled_graph_rejects_replacement_bundle(bundle, component):
     serialized = pickle.dumps(getattr(_load(bundle), component))
@@ -160,7 +245,7 @@ def test_missing_graphs_fail_with_bundle_context(bundle):
 
 @pytest.mark.parametrize(
     'field,value',
-    [('schema_version', 2), ('grammar_abi', 'other'), ('defer_cardinal', False), ('max_numeric_digits', 13)],
+    [('schema_version', 3), ('grammar_abi', 'other'), ('defer_cardinal', False), ('max_numeric_digits', 0)],
 )
 def test_unsupported_contract_is_rejected(bundle, field, value):
     manifest = json.loads((bundle / 'manifest.json').read_text())
@@ -240,6 +325,9 @@ def test_loaded_pair_can_be_reexported_without_the_original_whitelist(source_nor
         whitelist=None,
         tagger=runtime.tagger,
         verbalizer=runtime.verbalizer,
+        cardinal_renderer=runtime.cardinal_renderer,
+        deterministic=True,
+        _max_numeric_digits=runtime.max_numeric_digits,
         post_processor=runtime.post_processor,
         _baseline_normalizer=SimpleNamespace(tagger=runtime.baseline_tagger, verbalizer=runtime.baseline_verbalizer),
         _runtime_bundle=runtime,
@@ -271,7 +359,7 @@ def test_deferred_cache_directory_tracks_source_contents_and_paths(tmp_path, mon
     sources.mkdir()
     graph = sources / 'graph.py'
     graph.write_text('original graph')
-    monkeypatch.setattr(deferred_runtime, '_ENGLISH_GRAMMAR_DIRECTORY', sources)
+    monkeypatch.setattr(deferred_runtime, '_TEXT_NORMALIZATION_DIRECTORY', sources)
     cache = tmp_path / 'cache'
     original = deferred_cache_directory(cache)
     assert original == deferred_cache_directory(cache)
@@ -296,7 +384,7 @@ def test_deferred_cache_inside_sources_does_not_fingerprint_generated_fars(
     sources.mkdir()
     source_graph = sources / 'number.far'
     source_graph.write_bytes(b'original source FAR')
-    monkeypatch.setattr(deferred_runtime, '_ENGLISH_GRAMMAR_DIRECTORY', sources)
+    monkeypatch.setattr(deferred_runtime, '_TEXT_NORMALIZATION_DIRECTORY', sources)
     cache = sources if cache_at_source_root else sources / 'cache'
     original_namespace = deferred_cache_directory(cache)
     generated_cache = Path(original_namespace) if cache_at_source_root else cache
