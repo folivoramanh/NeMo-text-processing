@@ -197,6 +197,26 @@ class ClassifyFst(GraphFst):
                 1,
             )
 
+            # Preserve component boundaries for the optional streaming frontend.
+            # Ordinary classification below remains unchanged.
+            self.streaming_components = {
+                "whitelist": (whitelist_graph, 1.01),
+                "time": (time_graph, 1.1),
+                "date": (date_graph, 1.09),
+                "decimal": (decimal_graph, 1.1),
+                "measure": (measure_graph, 1.1),
+                "cardinal": (cardinal_graph, 1.1),
+                "ordinal": (ordinal_graph, 1.1),
+                "money": (money_graph, 1.1),
+                "telephone": (telephone_graph, 1.1),
+                "electronic": (electonic_graph, 1.11),
+                "fraction": (fraction_graph, 1.1),
+                "range": (range_graph, 1.1),
+                "serial": (serial_graph, 1.12),
+                "money_range": (graph_range_money, 1.1),
+            }
+            self.streaming_punctuation = punctuation.graph
+
             if defer_cardinal:
                 cardinal_graph, self.cardinal_renderer = defer_cardinal_graph(cardinal_graph)
 
