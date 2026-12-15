@@ -14,6 +14,7 @@
 
 import copy
 import hashlib
+import importlib
 import itertools
 import json
 import os
@@ -370,6 +371,43 @@ class Normalizer:
         from nemo_text_processing.text_normalization.deferred_runtime import export_deferred_runtime
 
         return export_deferred_runtime(self, output_dir, lookahead=lookahead)
+
+    def stream(self, profile=None, *, frontend=None, **options):
+        """Create an experimental English text-delta normalization session.
+
+        ``frontend`` can be a prepared StreamingFrontend or its exported directory.
+        Without one, the first call compiles recognizers from this normalizer's
+        uncached source graphs and retains them for later streams. Cached taggers
+        and runtime bundles must use an explicitly prepared frontend.
+
+        Profiles accept top-level class actions and constrained customer rules.
+        Concatenate emitted text directly and call finish() at end of input.
+        The normalizer and frontend have mutable caches/parser state: serialize
+        access or allocate a separate pair per worker. Existing normalize()
+        behavior is unaffected. See tutorials/experimental_streaming.md.
+        """
+        streaming = importlib.import_module("nemo_text_processing.text_normalization.streaming")
+        if frontend is None:
+            if not hasattr(self, "_streaming_frontend"):
+                self._streaming_frontend = streaming.StreamingFrontend.from_normalizer(self)
+            frontend = self._streaming_frontend
+        elif isinstance(frontend, (str, Path)):
+            frontend = streaming.StreamingFrontend.load(frontend)
+        return streaming.NormalizationStream(self, frontend, profile, **options)
+
+    def normalize_profile(self, text, profile=None, *, frontend=None, punct_post_process=True):
+        """Apply a profile to a complete input.
+
+        The default profile delegates to ordinary whole-input normalize().
+        Nondefault profiles reuse the streaming maximal-span policy, so their
+        result is a consistency reference, not an independent accuracy oracle.
+        """
+        streaming = importlib.import_module("nemo_text_processing.text_normalization.streaming")
+        profile = streaming.NormalizationProfile.parse(profile)
+        if profile.all_normalize and not profile.rules:
+            return self.normalize(text, punct_post_process=punct_post_process)
+        stream = self.stream(profile, frontend=frontend, punct_post_process=punct_post_process)
+        return "".join(e.text for e in stream.push_text(text) + stream.finish())
 
     def normalize_list(
         self,

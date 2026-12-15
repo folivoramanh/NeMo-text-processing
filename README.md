@@ -19,6 +19,17 @@ Tutorials
 | [Text_(Inverse)_Normalization.ipynb](https://github.com/NVIDIA/NeMo-text-processing/blob/main/tutorials/Text_(Inverse)_Normalization.ipynb)     | Quick-start guide       |
 | [WFST_Tutorial](https://github.com/NVIDIA/NeMo-text-processing/blob/main/tutorials/WFST_Tutorial.ipynb)   | In-depth tutorial on grammar customization        |
 
+Experimental streaming
+----------------------
+
+[English streaming and customer profiles](tutorials/experimental_streaming.md)
+accept text deltas through `Normalizer.stream()`, preserve selected top-level
+classes, and apply additive phrase/protection/digit rules without an
+application-owned `needs_norm` callback. This opt-in maximal-span frontend is
+experimental, not full-sentence weighted decoding; mixed-token class policies,
+artifact pairing and concurrency have explicit limitations. Existing
+`Normalizer.normalize()` behavior is unchanged.
+
 
 Getting help
 --------------
