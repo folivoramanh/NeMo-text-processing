@@ -46,7 +46,19 @@ _KIND = 'nemo_deferred_cardinal_runtime'
 _TEXT_NORMALIZATION_DIRECTORY = Path(__file__).parent
 _ENGLISH_GRAMMAR_DIRECTORY = _TEXT_NORMALIZATION_DIRECTORY / 'en'
 _RUNTIME_ONLY_FILES = frozenset(
-    ('__init__.py', 'normalize.py', 'normalize_with_audio.py', 'deferred_runtime.py', 'serving.py', 'optimal_path.py')
+    (
+        '__init__.py',
+        'normalize.py',
+        'normalize_with_audio.py',
+        'deferred_runtime.py',
+        'serving.py',
+        'optimal_path.py',
+        'analysis.py',
+        'prefix.py',
+        'runtime_cache.py',
+        'streaming.py',
+        'output.py',
+    )
 )
 _BASE_FILES = {'raw/verbalizer.fst', 'baseline/tagger.fst', 'baseline/verbalizer.fst'}
 _LOOKAHEAD_FILES = {'raw/lookahead/tagger.fst', 'raw/lookahead/relabel.pairs', 'raw/lookahead/metadata.json'}
@@ -319,7 +331,7 @@ class _BundleGraph:
         return self._fst
 
     def compose(self, escaped_text, *, compose_filter='auto'):
-        text = pynini.accep(escaped_text)
+        text = pynini.accep(escaped_text) if isinstance(escaped_text, str) else escaped_text
         return pynini.Fst.from_pywrapfst(pywrapfst.compose(text, self.fst, compose_filter=compose_filter))
 
     def __reduce__(self):

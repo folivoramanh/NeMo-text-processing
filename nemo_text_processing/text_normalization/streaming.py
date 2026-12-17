@@ -32,6 +32,7 @@ import json
 import math
 import re
 import tempfile
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -39,6 +40,10 @@ from types import MappingProxyType
 
 import pynini
 from pynini.lib import pynutil
+
+from nemo_text_processing.text_normalization.analysis import normalize_aligned
+from nemo_text_processing.text_normalization.prefix import PackedPrefixMatcher, SharedPrefixCache
+from nemo_text_processing.text_normalization.runtime_cache import ByteLRU
 
 CLASSES = frozenset(
     {
@@ -149,6 +154,7 @@ class NormalizationProfile:
     default_action: str = "normalize"
     classes: dict = field(default_factory=dict)
     rules: tuple = ()
+    _identity: str = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if self.default_action not in ("normalize", "preserve"):
@@ -166,6 +172,12 @@ class NormalizationProfile:
             raise ValueError("Duplicate customer rules")
         object.__setattr__(self, "classes", MappingProxyType(actions))
         object.__setattr__(self, "rules", rules)
+        value = {
+            "default_action": self.default_action,
+            "classes": actions,
+            "rules": [{"type": type(r).__name__, **asdict(r)} for r in rules],
+        }
+        object.__setattr__(self, "_identity", hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest())
 
     @classmethod
     def parse(cls, value):
@@ -192,12 +204,51 @@ class NormalizationProfile:
 
     @property
     def identity(self):
-        value = {
-            "default_action": self.default_action,
-            "classes": dict(self.classes),
-            "rules": [{"type": type(r).__name__, **asdict(r)} for r in self.rules],
-        }
-        return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+        return self._identity
+
+
+@dataclass(frozen=True)
+class CompiledProfile:
+    """Reusable profile handle; belongs to one frontend worker and pins its matcher."""
+
+    profile: NormalizationProfile
+    identity: str
+    matcher: object = field(repr=False, compare=False)
+    _owner: object = field(repr=False, compare=False)
+
+
+class _RuleMatcher:
+    """Share punctuation and literal prefixes, retaining rule IDs as outputs."""
+
+    def __init__(self, punctuation, rules, make_dfa):
+        literals = [
+            (pynini.escape(rule.input), str(index))
+            for index, rule in enumerate(rules)
+            if isinstance(rule, LiteralRule)
+        ]
+        choices = [pynini.string_map(literals).optimize()] if literals else []
+        choices.extend(
+            pynini.cross(rule.acceptor(), str(index))
+            for index, rule in enumerate(rules)
+            if not isinstance(rule, LiteralRule)
+        )
+        # cross/delete expands stock punctuation into millions of arcs; keep its sparse NFA.
+        pad = pynini.arcmap(pynini.closure(punctuation), map_type="output_epsilon")
+        self.tagger = (pad + pynini.union(*choices) + pad).arcsort("ilabel")
+        self.dfa = make_dfa(_dfa(self.tagger))
+        self.estimated_bytes = (
+            len(self.tagger.write_to_string())
+            + 2 * len(self.dfa.graph.write_to_string())
+            + getattr(self.dfa, "storage_bytes", 0)
+            + 4096
+        )
+
+    def matching_ids(self, text):
+        lattice = pynini.compose(pynini.accep(pynini.escape(text)), self.tagger)
+        if lattice.start() == -1:
+            raise RuntimeError("Rule recognition and ID decoding disagree")
+        outputs = lattice.project("output").rmepsilon().optimize()
+        return sorted({int(value) for value in outputs.paths().ostrings()})
 
 
 class _DFA:
@@ -254,27 +305,123 @@ def _dfa(graph):
     return graph.connect().arcsort("ilabel")
 
 
+class _LazyComponents(Mapping):
+    """Default normalize-all streams do not need any per-class weighted graphs."""
+
+    def __init__(self, path, names):
+        self.path, self.names = path, tuple(names)
+        self._far = None
+        self._loaded = {}
+
+    def __len__(self):
+        return len(self.names)
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def __getitem__(self, name):
+        if name not in self.names:
+            raise KeyError(name)
+        if name not in self._loaded:
+            if self._far is None:
+                self._far = pynini.Far(str(self.path))
+            self._loaded[name] = self._far[name]
+        return self._loaded[name]
+
+
+def _file_digest(path):
+    value = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            value.update(chunk)
+    return value.hexdigest()
+
+
 class StreamingFrontend:
     """Compiled recognizers with mutable, worker-owned lazy transition caches."""
 
-    def __init__(self, graph, components, punctuation, metadata):
-        self.dfa = _DFA(graph)
+    def __init__(
+        self,
+        graph,
+        components,
+        punctuation,
+        metadata,
+        *,
+        profile_cache_bytes=128 * 1024 * 1024,
+        prefix_cache_bytes=64 * 1024 * 1024,
+        prefix_backend="packed",
+        identity=None,
+        _packed_path=None,
+        _graph_path=None,
+    ):
+        if prefix_backend not in ("packed", "legacy"):
+            raise ValueError("prefix_backend must be packed or legacy")
+        self.prefix_backend = prefix_backend
+        self._transitions = SharedPrefixCache(prefix_cache_bytes)
+        if _packed_path is not None and prefix_backend == "packed":
+            self.dfa = PackedPrefixMatcher.load(_packed_path, graph_path=_graph_path, cache=self._transitions)
+        else:
+            graph = graph if graph is not None else pynini.Fst.read(str(_graph_path))
+            self.dfa = self._make_dfa(graph)
         self.components = components
         self.punctuation = punctuation
         self.metadata = metadata
-        self._rules = lru_cache(maxsize=128)(self._compile_rules)
-        identity = hashlib.sha256(graph.write_to_string())
-        for name in sorted(components):
-            identity.update(name.encode())
-            identity.update(components[name].write_to_string())
-        self.identity = identity.hexdigest()
+        self._owner = object()
+        self._profiles = ByteLRU(profile_cache_bytes, max_entries=128)
+        self._parsed_profiles = ByteLRU(min(profile_cache_bytes, 4 * 1024 * 1024), max_entries=128)
+        if identity is None:
+            digest = hashlib.sha256(graph.write_to_string())
+            for name in sorted(components):
+                digest.update(name.encode())
+                digest.update(components[name].write_to_string())
+            identity = digest.hexdigest()
+        self.identity = identity
 
-    def _compile_rules(self, rules):
-        pad = pynini.closure(self.punctuation)
-        return tuple(_DFA(_dfa(pad + rule.acceptor() + pad)) for rule in rules)
+    def _make_dfa(self, graph):
+        return PackedPrefixMatcher(graph, cache=self._transitions) if self.prefix_backend == "packed" else _DFA(graph)
+
+    def compile_profile(self, profile=None):
+        """Compile/prewarm once, then pass the returned handle to successive streams.
+
+        Handles survive eviction. JSON/dict callers share a bounded parsed cache,
+        but hot paths should retain a handle rather than rehash a large ruleset.
+        """
+        if isinstance(profile, CompiledProfile):
+            if profile._owner is not self._owner:
+                raise ValueError("Compiled profile belongs to another frontend worker")
+            return profile
+        if profile is not None and not isinstance(profile, NormalizationProfile):
+            encoded = json.dumps(profile, sort_keys=True)
+            parsed = self._parsed_profiles.get(encoded)
+            if parsed is None:
+                parsed = NormalizationProfile.parse(profile)
+                self._parsed_profiles.put(encoded, parsed, 512 + 6 * len(encoded.encode()))
+            profile = parsed
+        else:
+            profile = NormalizationProfile.parse(profile)
+        cached = self._profiles.get(profile.identity)
+        if cached is not None:
+            return cached
+        matcher = _RuleMatcher(self.punctuation, profile.rules, self._make_dfa) if profile.rules else None
+        identity = hashlib.sha256((self.identity + profile.identity).encode()).hexdigest()
+        compiled = CompiledProfile(profile, identity, matcher, self._owner)
+        size = 512 + len(profile.rules) * 256 + (matcher.estimated_bytes if matcher else 0)
+        return self._profiles.put(profile.identity, compiled, size)
+
+    def profile_cache_info(self):
+        return {
+            "compiled": self._profiles.info(),
+            "parsed": self._parsed_profiles.info(),
+            "transitions": self._transitions.info(),
+        }
+
+    def clear_profile_cache(self):
+        """Release cache ownership without mutating active stream/profile handles."""
+        self._profiles.clear()
+        self._parsed_profiles.clear()
 
     @classmethod
-    def from_normalizer(cls, normalizer, *, on_progress=None):
+    def from_normalizer(cls, normalizer, *, on_progress=None, **options):
         if normalizer.lang != "en" or not normalizer.deterministic:
             raise ValueError("Experimental streaming currently supports deterministic English only")
         ordinary = getattr(normalizer, "_baseline_normalizer", None) or normalizer
@@ -305,6 +452,7 @@ class StreamingFrontend:
                 "input_case": normalizer.input_case,
                 "classes": list(components),
             },
+            **options,
         )
 
     def export(self, directory):
@@ -315,40 +463,49 @@ class StreamingFrontend:
         with tempfile.TemporaryDirectory(prefix=".streaming-", dir=directory.parent) as temp:
             temp = Path(temp)
             self.dfa.graph.write(str(temp / "frontend.fst"))
+            packed = self.dfa if isinstance(self.dfa, PackedPrefixMatcher) else PackedPrefixMatcher(self.dfa.graph)
+            packed.export(temp / "prefix.csr")
             self.punctuation.write(str(temp / "punctuation.fst"))
             with pynini.Far(str(temp / "classes.far"), mode="w") as far:
                 for name in sorted(self.components):
                     far[name] = self.components[name]
-            files = ("frontend.fst", "punctuation.fst", "classes.far")
+            files = ("frontend.fst", "punctuation.fst", "classes.far", "prefix.csr")
             metadata = {
                 **self.metadata,
-                "sha256": {name: hashlib.sha256((temp / name).read_bytes()).hexdigest() for name in files},
+                "schema": 2,
+                "identity": self.identity,
+                "sha256": {name: _file_digest(temp / name) for name in files},
             }
             (temp / "manifest.json").write_text(json.dumps(metadata, indent=2) + "\n")
             temp.rename(directory)
         return directory
 
     @classmethod
-    def load(cls, directory):
+    def load(cls, directory, **options):
         directory = Path(directory)
         metadata = json.loads((directory / "manifest.json").read_text())
-        if metadata.get("schema") != 1 or metadata.get("language") != "en":
+        if metadata.get("schema") not in (1, 2) or metadata.get("language") != "en":
             raise ValueError("Unsupported streaming frontend")
         if set(metadata.get("classes", [])) != CLASSES:
             raise ValueError("Incomplete streaming class registry")
         files = {"frontend.fst", "punctuation.fst", "classes.far"}
+        if metadata["schema"] == 2:
+            files.add("prefix.csr")
         if set(metadata.get("sha256", {})) != files:
             raise ValueError("Incomplete streaming checksums")
         for name, digest in metadata["sha256"].items():
-            if hashlib.sha256((directory / name).read_bytes()).hexdigest() != digest:
+            if _file_digest(directory / name) != digest:
                 raise ValueError(f"Streaming checksum mismatch: {name}")
-        with pynini.Far(str(directory / "classes.far")) as far:
-            components = {name: far[name] for name in metadata["classes"]}
         return cls(
-            pynini.Fst.read(str(directory / "frontend.fst")),
-            components,
+            None,
+            _LazyComponents(directory / "classes.far", metadata["classes"]),
             pynini.Fst.read(str(directory / "punctuation.fst")),
             metadata,
+            identity=metadata.get("identity")
+            or hashlib.sha256(json.dumps(metadata["sha256"], sort_keys=True).encode()).hexdigest(),
+            _packed_path=directory / "prefix.csr" if metadata["schema"] == 2 else None,
+            _graph_path=directory / "frontend.fst",
+            **options,
         )
 
     def classify(self, text):
@@ -402,7 +559,8 @@ class NormalizationStream:
     ):
         self.normalizer = normalizer
         self.frontend = frontend
-        self.profile = NormalizationProfile.parse(profile)
+        self._compiled_profile = frontend.compile_profile(profile)
+        self.profile = self._compiled_profile.profile
         if (
             normalizer.lang != frontend.metadata["language"]
             or normalizer.input_case != frontend.metadata["input_case"]
@@ -413,8 +571,9 @@ class NormalizationStream:
         self.punct_post_process = punct_post_process
         self.max_pending_chars = max_pending_chars
         self.on_emit = on_emit
-        self._profile_id = hashlib.sha256((frontend.identity + self.profile.identity).encode()).hexdigest()
-        self._recognizers = (frontend.dfa, *frontend._rules(self.profile.rules))
+        self._profile_id = self._compiled_profile.identity
+        matcher = self._compiled_profile.matcher
+        self._recognizers = (frontend.dfa, matcher.dfa) if matcher is not None else (frontend.dfa,)
         self._carry = ""
         self._offset = 0
         self._pending = []
@@ -463,9 +622,10 @@ class NormalizationStream:
         accepted = [r.final(state) for r, state in zip(self._recognizers, states)]
         if accepted[0]:
             self._best_grammar_count = len(self._pending)
-        if any(accepted[1:]):
+        if len(accepted) > 1 and accepted[1]:
             self._best_rule_count = len(self._pending)
-            self._best_rules = [i for i, value in enumerate(accepted[1:]) if value]
+            raw = " ".join(item.text for item in self._pending)
+            self._best_rules = self._compiled_profile.matcher.matching_ids(raw)
         self._states = [r.advance(state, " ") for r, state in zip(self._recognizers, states)]
         # A completed customer rule overrides stock analysis, but waits for a
         # possible longer CUSTOMER rule. A longer stock entity cannot erase it.
@@ -504,7 +664,10 @@ class NormalizationStream:
             output = self.normalizer.normalize(raw, punct_post_process=self.punct_post_process)
             kind = "normalized-fallback"
         else:
-            output, kind = raw, "passthrough"
+            output = normalize_aligned(
+                self.normalizer, raw, self.profile, self.frontend, punct_post_process=self.punct_post_process
+            )
+            kind = "aligned-fallback"
         separator = " " if self._emitted and selected[0].leading else ""
         emit = StreamEmit(
             separator + output,

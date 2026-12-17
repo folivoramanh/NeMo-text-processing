@@ -34,6 +34,8 @@ import regex
 from pynini.lib.rewrite import Error as RewriteError
 from pynini.lib.rewrite import lattice_to_top_string, top_rewrite
 
+from nemo_text_processing.text_normalization.analysis import analyze as analyze_text
+from nemo_text_processing.text_normalization.analysis import verbalize as verbalize_tagged
 from nemo_text_processing.text_normalization.data_loader_utils import (
     load_file,
     post_process_punct,
@@ -43,6 +45,7 @@ from nemo_text_processing.text_normalization.data_loader_utils import (
 from nemo_text_processing.text_normalization.lookahead import LookaheadTagger
 from nemo_text_processing.text_normalization.optimal_path import AmbiguousRewrite, guarded_best_path
 from nemo_text_processing.text_normalization.preprocessing_utils import additional_split
+from nemo_text_processing.text_normalization.runtime_cache import ByteLRU
 from nemo_text_processing.text_normalization.token_parser import PRESERVE_ORDER_KEY, TokenParser
 from nemo_text_processing.utils.logging import logger
 
@@ -142,6 +145,8 @@ class Normalizer:
         defer_cardinal: bool = False,
         runtime_dir: str = None,
         runtime_variant: str = 'optimized',
+        fast_path: bool = True,
+        inference_cache_bytes: int = 0,
     ):
         assert input_case in ["lower_cased", "cased"]
         if runtime_variant not in ('optimized', 'baseline'):
@@ -177,6 +182,9 @@ class Normalizer:
         self._runtime_bundle = None
         self._max_numeric_digits = 12 if lang == 'en' else None
         self.last_fallback_reason = None
+        self.fast_path = fast_path and lang == 'en'
+        self._inference_cache = ByteLRU(inference_cache_bytes)
+        self._inference_graphs = None
         if runtime_dir:
             from nemo_text_processing.text_normalization.deferred_runtime import load_deferred_runtime
 
@@ -361,6 +369,7 @@ class Normalizer:
             baseline._baseline_normalizer = None
             baseline._runtime_bundle = None
             baseline.parser = TokenParser()
+            baseline._inference_cache = ByteLRU(0)
             baseline.moses_detokenizer = detokenizer(lang=lang)
             self._baseline_normalizer = baseline
 
@@ -403,8 +412,12 @@ class Normalizer:
         result is a consistency reference, not an independent accuracy oracle.
         """
         streaming = importlib.import_module("nemo_text_processing.text_normalization.streaming")
-        profile = streaming.NormalizationProfile.parse(profile)
-        if profile.all_normalize and not profile.rules:
+        parsed = (
+            profile.profile
+            if isinstance(profile, streaming.CompiledProfile)
+            else (streaming.NormalizationProfile.parse(profile))
+        )
+        if parsed.all_normalize and not parsed.rules:
             return self.normalize(text, punct_post_process=punct_post_process)
         stream = self.stream(profile, frontend=frontend, punct_post_process=punct_post_process)
         return "".join(e.text for e in stream.push_text(text) + stream.finish())
@@ -544,6 +557,65 @@ class Normalizer:
         and respects the numeric window recorded in its language's runtime.
         ``last_fallback_reason`` describes this call on the current instance.
         """
+        cache = getattr(self, '_inference_cache', None)
+        key = None
+        if cache is not None and cache.max_bytes and not verbose:
+            try:
+                byte_abi = pynini.accep('\u00e9').num_states() == 3
+            except Exception:
+                byte_abi = False
+            if byte_abi:
+                baseline = getattr(self, '_baseline_normalizer', None)
+                graphs = [self.tagger, self.verbalizer, self.post_processor, self.cardinal_renderer]
+                if baseline is not None:
+                    graphs.extend([baseline.tagger, baseline.verbalizer])
+                previous = getattr(self, '_inference_graphs', None)
+                if (
+                    previous is None
+                    or len(previous) != len(graphs)
+                    or any(left is not right for left, right in zip(previous, graphs))
+                ):
+                    cache.clear()
+                    self._inference_graphs = tuple(graphs)
+                key = (
+                    text,
+                    punct_pre_process,
+                    punct_post_process,
+                    self.fast_path,
+                    getattr(self, '_max_numeric_digits', None),
+                    *(id(graph) for graph in graphs),
+                )
+                cached = cache.get(key)
+                if cached is not None:
+                    output, self.last_fallback_reason = cached
+                    return output
+        output = self._normalize_guarded(text, verbose, punct_pre_process, punct_post_process)
+        if key is not None:
+            size = 512 + 4 * (len(text.encode()) + len(output.encode()))
+            cache.put(key, (output, getattr(self, 'last_fallback_reason', None)), size)
+        return output
+
+    def clear_inference_cache(self):
+        """Call after in-place grammar mutation; caching is opt-in and worker-local."""
+        self._inference_cache.clear()
+
+    def inference_cache_info(self):
+        return self._inference_cache.info()
+
+    def analyze(self, text):
+        """Tag once and retain immutable fields for later verbalization/alignment.
+
+        English byte-ABI source text is retained verbatim. Analyses are owned by
+        this normalizer; do not mutate its graphs while an analysis is in use.
+        """
+        self.last_fallback_reason = None
+        return analyze_text(self, text)
+
+    def verbalize_analysis(self, analysis, *, punct_post_process=True):
+        """Render an existing tagged analysis without running the tagger again."""
+        return verbalize_tagged(self, analysis, punct_post_process=punct_post_process)
+
+    def _normalize_guarded(self, text, verbose=False, punct_pre_process=False, punct_post_process=False):
         baseline = getattr(self, '_baseline_normalizer', None)
         if baseline is None:
             return self._normalize(text, verbose, punct_pre_process, punct_post_process)
@@ -660,6 +732,16 @@ class Normalizer:
         tagged_text = Normalizer.select_tag(tagged_lattice)
         logger.debug(tagged_text)
 
+        if getattr(self, 'fast_path', False) and (
+            getattr(self, 'cardinal_renderer', None) is None or 'raw_value:' not in tagged_text
+        ):
+            # NeMo emits verbalizer-ready order for most inputs. If the original
+            # tags are not accepted, retain parsing and permutation fallback.
+            verbalizer_lattice = self.find_verbalizer(pynini.escape(tagged_text))
+            if verbalizer_lattice.start() != -1:
+                output = Normalizer.select_verbalizer(verbalizer_lattice)
+                return self._finish_normalization(output, original_text, punct_post_process)
+
         self.parser(tagged_text)
         tokens = self.parser.parse()
         if getattr(self, 'cardinal_renderer', None) is not None:
@@ -674,6 +756,12 @@ class Normalizer:
                 scale += sum(abs(float(arc.weight)) for arc in tagged_lattice.arcs(state))
             precision_delta = max(1e-6, 8 * 2**-23 * max(1.0, scale))
             tokens = self._replay_cardinals(tokens, precision_delta=precision_delta)
+        output = self._verbalize_tokens(tokens, text)
+        if output is None:
+            return text
+        return self._finish_normalization(output, original_text, punct_post_process)
+
+    def _verbalize_tokens(self, tokens, text):
         split_tokens = self._split_tokens_to_reduce_number_of_permutations(tokens)
         output = ""
         for s in split_tokens:
@@ -688,15 +776,17 @@ class Normalizer:
                         break
                 if verbalizer_lattice is None:
                     logger.warning(f"No permutations were generated from tokens {s}")
-                    return text
+                    return None
                 output += ' ' + Normalizer.select_verbalizer(verbalizer_lattice)
             except AmbiguousRewrite:
                 raise
             except Exception as e:
                 logger.warning("Failed text: " + text + str(e))
-                return text
-        output = SPACE_DUP.sub(' ', output[1:])
+                return None
+        return output[1:]
 
+    def _finish_normalization(self, output, original_text, punct_post_process):
+        output = SPACE_DUP.sub(' ', output)
         if (
             self.lang in ["en", "hi", "ja", "vi", "pt"]
             and hasattr(self, 'post_processor')

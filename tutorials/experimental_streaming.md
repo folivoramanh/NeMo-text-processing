@@ -1,5 +1,8 @@
 # Experimental English Streaming and Customer Profiles
 
+Runtime extensions include
+[compiled profile reuse, source-aligned analysis and packed prefix storage](experimental_runtime_optimization.md).
+
 This opt-in API accepts decoded text deltas inside NeMo Text Processing (NTP).
 Applications do not supply a `needs_norm` callback or manually maintain
 month/number triggers. Existing `Normalizer.normalize()` behavior and grammar
@@ -123,7 +126,7 @@ frontend.export("en-streaming")
 ```
 
 Export creates a new directory containing `frontend.fst`, `punctuation.fst`,
-`classes.far` and a checksummed `manifest.json`. A finite-state archive (FAR)
+`classes.far`, `prefix.csr` and a checksummed `manifest.json`. A finite-state archive (FAR)
 stores multiple graphs. Export refuses to replace an existing directory.
 
 A worker can restore its normalizer from the paired grammar cache or deferred
@@ -166,9 +169,9 @@ because `on_emit` already delivered those objects.
   segmentation and punctuation choices can differ from offline NeMo.
 - The normalize-all path sends unmatched committed tokens through ordinary
   NeMo, rather than treating an unrecognized mixed token as plain text.
-- With class preservation enabled, unmatched mixed tokens are conservatively
-  preserved. An enabled class inside such a token can remain unnormalized;
-  internal-token source alignment is not implemented.
+- With class preservation enabled, unmatched mixed tokens use grammar-verified
+  source alignment. Ambiguous or unrepresentable source partitions raise
+  `SourceAlignmentError` rather than guessing how preserved text aligns.
 - Frontend loading verifies schema, file integrity and language/class registry,
   and stream construction checks language/case agreement. A complete grammar
   compatibility fingerprint is not enforced: pair artifacts from the same

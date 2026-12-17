@@ -142,8 +142,8 @@ class LookaheadTagger:
         self.metadata = metadata
 
     def compose(self, escaped_text):
-        """Tag an escaped Pynini string, preserving its original input labels."""
-        text = pynini.accep(escaped_text)
+        """Tag an escaped string or acceptor, preserving its original input labels."""
+        text = pynini.accep(escaped_text) if isinstance(escaped_text, str) else escaped_text.copy()
         # Only the composition interface (the output labels) is relabeled. The
         # extra collision-avoidance pairs emitted by fstconvert must be retained.
         if self.relabel_pairs:

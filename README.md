@@ -30,6 +30,10 @@ experimental, not full-sentence weighted decoding; mixed-token class policies,
 artifact pairing and concurrency have explicit limitations. Existing
 `Normalizer.normalize()` behavior is unchanged.
 
+The isolated [runtime optimization experiment](tutorials/experimental_runtime_optimization.md)
+adds reusable compiled profiles, tagged-analysis reuse, source-aligned class
+controls, and shared packed prefix storage.
+
 
 Getting help
 --------------

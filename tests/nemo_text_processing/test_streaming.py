@@ -286,7 +286,8 @@ def test_frontend_roundtrip_and_integrity(source, tmp_path):
     with pytest.raises(FileExistsError):
         frontend.export(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
-    assert set(manifest["sha256"]) == {"frontend.fst", "classes.far", "punctuation.fst"}
+    assert set(manifest["sha256"]) == {"frontend.fst", "classes.far", "punctuation.fst", "prefix.csr"}
+    assert manifest["schema"] == 2
     (directory / "frontend.fst").write_bytes(b"invalid")
     with pytest.raises(ValueError, match="checksum"):
         StreamingFrontend.load(directory)
